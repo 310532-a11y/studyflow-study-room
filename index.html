@@ -968,7 +968,17 @@
       return vocabularyPoolPromise;
     }
 
-    function normalizeVocabularyEntry(data, fallbackWord) {
+    let traditionalChineseConverterPromise;
+    function getTraditionalChineseConverter() {
+      if (!traditionalChineseConverterPromise) {
+        traditionalChineseConverterPromise = import('https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/esm/full.js')
+          .then(({ default: OpenCC }) => OpenCC.Converter({ from: 'cn', to: 'twp' }))
+          .catch(() => text => text);
+      }
+      return traditionalChineseConverterPromise;
+    }
+
+    function normalizeVocabularyEntry(data, fallbackWord, convert = text => text) {
       const translations = Array.isArray(data?.translations) ? data.translations : [];
       const meaning = String(translations.find(item => /[\u3400-\u9fff]/.test(item)) || '').trim();
       const sentence = Array.isArray(data?.sentences) ? data.sentences.find(item => item?.sentence) : null;
@@ -979,9 +989,9 @@
         band: fallbackWord.band,
         phonetic: data?.usPhone || data?.ukPhone ? `/${data.usPhone || data.ukPhone}/` : '音標未提供',
         pos: posMatch ? posMatch[0].trim() : `COCA ${fallbackWord.band}k`,
-        meaning: meaning || '此詞條尚未提供中文釋義',
+        meaning: convert(meaning || '此詞條尚未提供中文釋義'),
         example: sentence?.sentence || `${data?.headword || fallbackWord.word} appeared in the reading passage.`,
-        translation: chinese
+        translation: convert(chinese)
       };
     }
 
@@ -989,11 +999,15 @@
       const cacheKey = `studyflow_vocab_entry_${entry.word}`;
       try {
         const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-        if (cached?.word) return { ...cached, band: entry.band };
+        if (cached?.word) {
+          const convert = await getTraditionalChineseConverter();
+          return { ...cached, meaning: convert(cached.meaning || ''), translation: convert(cached.translation || ''), band: entry.band };
+        }
       } catch (e) {}
       const response = await fetch(`${VOCAB_ENTRY_URL}${encodeURIComponent(entry.word)}.json`, { cache: 'force-cache' });
       if (!response.ok) throw new Error(`${entry.word} 詞條暫時無法載入`);
-      const item = normalizeVocabularyEntry(await response.json(), entry);
+      const convert = await getTraditionalChineseConverter();
+      const item = normalizeVocabularyEntry(await response.json(), entry, convert);
       try { localStorage.setItem(cacheKey, JSON.stringify(item)); } catch (e) {}
       return item;
     }
@@ -1037,7 +1051,8 @@
           try {
             const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
             if (Array.isArray(saved) && saved.length === 5) {
-              todaysVocabulary = saved;
+              const convert = await getTraditionalChineseConverter();
+              todaysVocabulary = saved.map(item => ({ ...item, meaning: convert(item.meaning || ''), translation: convert(item.translation || '') }));
               displayedVocabularyDate = dateKey;
               renderVocabularyCards(now);
               return;
