@@ -189,6 +189,59 @@
         <span id="vocab-date" class="text-xs text-slate-500"></span>
       </div>
       <div id="daily-vocabulary" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3"></div>
+      <div class="mt-5 pt-5 border-t border-slate-200">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h3 class="font-bold text-sm text-slate-900">今日單字小測驗</h3>
+            <p class="text-xs text-slate-500 mt-1">用中文解釋選出正確答案，完成 5 題看看記住幾個。</p>
+          </div>
+          <button id="vocab-quiz-start" onclick="startDailyQuiz()" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition">開始測驗</button>
+        </div>
+        <div id="vocab-quiz-content" class="hidden rounded-xl bg-slate-50 border border-slate-200 p-4">
+          <p id="vocab-quiz-question" class="font-bold text-sm text-slate-900 mb-3"></p>
+          <div id="vocab-quiz-options" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          <p id="vocab-quiz-feedback" class="text-sm font-medium mt-3" aria-live="polite"></p>
+          <button id="vocab-quiz-next" onclick="nextDailyQuizQuestion()" class="hidden mt-3 px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-white">下一題</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 每日目標、連續學習與到期提醒 -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="glass-card rounded-2xl p-5 sm:p-6">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="font-bold text-lg text-slate-900">每日專注目標</h2>
+            <p class="text-xs text-slate-500 mt-1">依專注紀錄計算今日進度與連續學習天數；目標設定保存在此瀏覽器</p>
+          </div>
+          <button onclick="downloadLearningReport()" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50">匯出學習紀錄 CSV</button>
+        </div>
+        <div class="flex flex-wrap items-end gap-2 mt-4">
+          <label class="text-xs text-slate-600">每日目標（分鐘）
+            <input id="daily-goal-input" type="number" min="15" max="1440" step="15" value="120" class="block mt-1 w-32 px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+          </label>
+          <button onclick="saveDailyGoal()" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium">儲存目標</button>
+          <span id="goal-save-status" class="text-xs text-emerald-700" aria-live="polite"></span>
+        </div>
+        <div class="mt-4">
+          <div class="flex justify-between text-xs text-slate-600 mb-1"><span>今日專注進度</span><span id="daily-goal-progress-label">0 / 120 分鐘</span></div>
+          <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden"><div id="daily-goal-progress-bar" class="h-full rounded-full bg-emerald-600 transition-all" style="width:0%"></div></div>
+        </div>
+        <p id="study-streak-label" class="mt-4 text-sm font-medium text-amber-700">🔥 連續學習 0 天</p>
+      </div>
+
+      <div class="glass-card rounded-2xl p-5 sm:p-6">
+        <div class="flex items-center justify-between gap-3 mb-3">
+          <div>
+            <h2 class="font-bold text-lg text-slate-900">任務到期提醒</h2>
+            <p class="text-xs text-slate-500 mt-1">顯示逾期、今天及未來 3 天內到期的未完成任務</p>
+          </div>
+          <i data-lucide="bell" class="w-5 h-5 text-amber-600"></i>
+        </div>
+        <div id="due-reminders" class="space-y-2 max-h-48 overflow-y-auto">
+          <p class="text-sm text-slate-400">目前沒有近期到期的未完成任務。</p>
+        </div>
+      </div>
     </section>
 
     <!-- 主要雙欄工作區：左側番茄鐘 + 右側讀書任務管理 -->
@@ -407,6 +460,9 @@
     let activeTaskId = null;
     let currentRole = 'student';
     let authMode = 'login';
+    let dailyGoalMinutes = 120;
+    let todaysVocabulary = [];
+    let dailyQuiz = null;
 
     // 初始化 Firebase 或啟用本機備援模式
     if (isFirebaseConfigured) {
@@ -507,7 +563,12 @@
       document.getElementById('user-nav').classList.remove('hidden');
       document.getElementById('user-nav').classList.add('flex');
       document.getElementById('user-badge').textContent = user.displayName || user.email || '學習者';
+      const savedGoal = Number(localStorage.getItem('studyflow_goal_' + user.uid));
+      dailyGoalMinutes = Number.isFinite(savedGoal) && savedGoal >= 15 ? savedGoal : 120;
+      document.getElementById('daily-goal-input').value = dailyGoalMinutes;
       renderDailyVocabulary();
+      renderGoalAndStreak();
+      renderDueReminders();
       lucide.createIcons();
     }
 
@@ -542,7 +603,7 @@
 
     async function seedInitialDataIfEmpty(uid, userName) {
       if (tasks.length > 0) return;
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalDateKey();
       const sampleTasks = [
         { uid, title: '完成資料庫系統專題 ER-Model 設計', subject: '資料庫系統', priority: 'high', targetPomodoros: 4, completedPomodoros: 2, completed: false, dueDate: today, notes: '確認正規化至 3NF' },
         { uid, title: '複習 JavaScript 非同步語法與 Firebase SDK', subject: '程式設計', priority: 'medium', targetPomodoros: 3, completedPomodoros: 3, completed: true, dueDate: today, notes: '重點：onSnapshot 即時監聽' },
@@ -574,7 +635,7 @@
         document.getElementById('edit-task-id').value = '';
         document.getElementById('task-title').value = '';
         document.getElementById('task-target').value = 2;
-        document.getElementById('task-due').value = new Date().toISOString().split('T')[0];
+        document.getElementById('task-due').value = getLocalDateKey();
         document.getElementById('task-notes').value = '';
       }
     };
@@ -714,7 +775,7 @@
     window.completePomodoroSession = async () => {
       playCompletionChime();
       const minsEarned = 25;
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalDateKey();
       const activeTask = tasks.find(x => x.id === activeTaskId);
       const subject = activeTask ? activeTask.subject : '自由專注';
       const userName = currentUser?.displayName || '專注同學';
@@ -846,12 +907,20 @@
       { word: 'suggest', phonetic: '/səˈdʒest/', pos: '動詞', meaning: '建議；暗示', example: 'I suggest reviewing these words tomorrow.', translation: '我建議你明天複習這些單字。' }
     ];
 
+    function getLocalDateKey(date = new Date()) {
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    }
+
     function renderDailyVocabulary() {
       const now = new Date();
-      const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const dateKey = getLocalDateKey(now);
       let hash = 2166136261;
       for (const char of dateKey) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
-      const todaysWords = [...vocabularyBank].sort((a, b) => {
+      todaysVocabulary = [...vocabularyBank].sort((a, b) => {
         const score = (word) => {
           let value = hash;
           for (const char of word.word) value = Math.imul(value ^ char.charCodeAt(0), 16777619) >>> 0;
@@ -860,7 +929,7 @@
         return score(a) - score(b);
       }).slice(0, 5);
       document.getElementById('vocab-date').textContent = `今日單字 · ${now.toLocaleDateString('zh-TW')}`;
-      document.getElementById('daily-vocabulary').innerHTML = todaysWords.map((item, index) => `
+      document.getElementById('daily-vocabulary').innerHTML = todaysVocabulary.map((item, index) => `
         <article class="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3.5">
           <div class="flex items-start justify-between gap-2"><span class="text-[11px] text-emerald-700 font-medium">${String(index + 1).padStart(2, '0')} · ${item.pos}</span><span class="text-[11px] text-slate-500">${item.phonetic}</span></div>
           <h3 class="font-bold text-lg text-slate-900 mt-1">${item.word.trim()}</h3>
@@ -870,12 +939,153 @@
         </article>`).join('');
     }
 
+    window.startDailyQuiz = () => {
+      renderDailyVocabulary();
+      dailyQuiz = { questions: [...todaysVocabulary], index: 0, score: 0, answered: false, options: [] };
+      document.getElementById('vocab-quiz-content').classList.remove('hidden');
+      document.getElementById('vocab-quiz-start').textContent = '再測一次';
+      renderDailyQuizQuestion();
+    };
+
+    function renderDailyQuizQuestion() {
+      const questionEl = document.getElementById('vocab-quiz-question');
+      const optionsEl = document.getElementById('vocab-quiz-options');
+      const feedbackEl = document.getElementById('vocab-quiz-feedback');
+      const nextButton = document.getElementById('vocab-quiz-next');
+      if (dailyQuiz.index >= dailyQuiz.questions.length) {
+        questionEl.textContent = `測驗完成！答對 ${dailyQuiz.score} / ${dailyQuiz.questions.length} 題`;
+        optionsEl.innerHTML = '';
+        feedbackEl.textContent = dailyQuiz.score === dailyQuiz.questions.length ? '太好了，今天的單字都記住了！' : '可以再測一次，複習今天的單字。';
+        feedbackEl.className = 'text-sm font-medium mt-3 text-emerald-700';
+        nextButton.classList.add('hidden');
+        return;
+      }
+
+      const question = dailyQuiz.questions[dailyQuiz.index];
+      const distractors = vocabularyBank.filter(item => item.word !== question.word).sort(() => Math.random() - 0.5).slice(0, 3);
+      dailyQuiz.options = [...distractors, question].sort(() => Math.random() - 0.5);
+      dailyQuiz.answered = false;
+      questionEl.textContent = `第 ${dailyQuiz.index + 1} / ${dailyQuiz.questions.length} 題：${question.word} ${question.phonetic}`;
+      feedbackEl.textContent = '';
+      feedbackEl.className = 'text-sm font-medium mt-3';
+      nextButton.classList.add('hidden');
+      nextButton.textContent = dailyQuiz.index === dailyQuiz.questions.length - 1 ? '查看結果' : '下一題';
+      optionsEl.innerHTML = dailyQuiz.options.map((item, index) => `
+        <button onclick="answerDailyQuiz(${index})" class="quiz-choice text-left px-3 py-2.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:border-emerald-500 hover:bg-emerald-50 transition">${escapeHtml(item.meaning)}</button>
+      `).join('');
+    }
+
+    window.answerDailyQuiz = (choiceIndex) => {
+      if (!dailyQuiz || dailyQuiz.answered) return;
+      const question = dailyQuiz.questions[dailyQuiz.index];
+      const selected = dailyQuiz.options[choiceIndex];
+      const isCorrect = selected?.word === question.word;
+      if (isCorrect) dailyQuiz.score += 1;
+      dailyQuiz.answered = true;
+      document.querySelectorAll('#vocab-quiz-options .quiz-choice').forEach((button, index) => {
+        button.disabled = true;
+        if (dailyQuiz.options[index].word === question.word) button.classList.add('border-emerald-600', 'bg-emerald-50', 'text-emerald-800');
+        else if (index === choiceIndex) button.classList.add('border-rose-500', 'bg-rose-50', 'text-rose-700');
+      });
+      const feedback = document.getElementById('vocab-quiz-feedback');
+      feedback.textContent = isCorrect ? '答對了！' : `再記一下：${question.word} = ${question.meaning}`;
+      feedback.className = `text-sm font-medium mt-3 ${isCorrect ? 'text-emerald-700' : 'text-rose-700'}`;
+      document.getElementById('vocab-quiz-next').classList.remove('hidden');
+    };
+
+    window.nextDailyQuizQuestion = () => {
+      if (!dailyQuiz || !dailyQuiz.answered) return;
+      dailyQuiz.index += 1;
+      renderDailyQuizQuestion();
+    };
+
     window.switchRole = (role) => {
       currentRole = role;
       const isAdmin = role === 'admin';
       document.getElementById('admin-banner').classList.toggle('hidden', !isAdmin);
       document.getElementById('role-student-btn').className = !isAdmin ? 'px-3 py-1.5 rounded-md font-medium bg-white text-emerald-800 shadow-sm transition' : 'px-3 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition';
       document.getElementById('role-admin-btn').className = isAdmin ? 'px-3 py-1.5 rounded-md font-medium bg-white text-amber-800 shadow-sm transition' : 'px-3 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition';
+    };
+
+    window.saveDailyGoal = () => {
+      const input = document.getElementById('daily-goal-input');
+      const goal = Number(input.value);
+      if (!Number.isFinite(goal) || goal < 15 || goal > 1440) {
+        document.getElementById('goal-save-status').textContent = '請輸入 15 到 1440 分鐘。';
+        return;
+      }
+      dailyGoalMinutes = Math.round(goal);
+      input.value = dailyGoalMinutes;
+      if (currentUser) localStorage.setItem('studyflow_goal_' + currentUser.uid, String(dailyGoalMinutes));
+      document.getElementById('goal-save-status').textContent = '目標已儲存';
+      renderGoalAndStreak();
+    };
+
+    function renderGoalAndStreak() {
+      const today = getLocalDateKey();
+      const todayMinutes = logs.filter(log => log.date === today).reduce((sum, log) => sum + (Number(log.minutes) || 0), 0);
+      const goal = Math.max(15, Number(dailyGoalMinutes) || 120);
+      const percent = Math.min(100, Math.round((todayMinutes / goal) * 100));
+      document.getElementById('daily-goal-progress-label').textContent = `${todayMinutes} / ${goal} 分鐘`;
+      document.getElementById('daily-goal-progress-bar').style.width = percent + '%';
+
+      const studyDates = new Set(logs.map(log => log.date).filter(Boolean));
+      const cursor = new Date();
+      if (!studyDates.has(today)) cursor.setDate(cursor.getDate() - 1);
+      let streak = 0;
+      while (studyDates.has(getLocalDateKey(cursor))) {
+        streak += 1;
+        cursor.setDate(cursor.getDate() - 1);
+      }
+      document.getElementById('study-streak-label').textContent = `🔥 連續學習 ${streak} 天`;
+    }
+
+    function renderDueReminders() {
+      const remindersEl = document.getElementById('due-reminders');
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const endDate = new Date(today);
+      endDate.setDate(endDate.getDate() + 3);
+      const endKey = getLocalDateKey(endDate);
+      const upcoming = tasks.filter(task => !task.completed && task.dueDate && task.dueDate <= endKey)
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+      if (upcoming.length === 0) {
+        remindersEl.innerHTML = '<p class="text-sm text-slate-400">目前沒有 3 天內到期的未完成任務。</p>';
+        return;
+      }
+
+      remindersEl.innerHTML = upcoming.map(task => {
+        const dueDate = new Date(`${task.dueDate}T00:00:00`);
+        const days = Math.round((dueDate - today) / 86400000);
+        const status = days < 0 ? `已逾期 ${Math.abs(days)} 天` : days === 0 ? '今天到期' : `${days} 天後到期`;
+        const color = days < 0 ? 'text-rose-700 bg-rose-50 border-rose-100' : days === 0 ? 'text-amber-800 bg-amber-50 border-amber-100' : 'text-slate-600 bg-slate-50 border-slate-100';
+        return `<div class="flex items-center justify-between gap-3 rounded-lg border ${color} px-3 py-2.5">
+          <div class="min-w-0"><p class="text-sm font-medium truncate">${escapeHtml(task.title)}</p><p class="text-[11px] opacity-80">${escapeHtml(task.subject || '未分類')} · ${escapeHtml(task.dueDate)}</p></div>
+          <span class="text-xs font-bold shrink-0">${status}</span>
+        </div>`;
+      }).join('');
+    }
+
+    window.downloadLearningReport = () => {
+      const rows = [
+        ['紀錄類型', '日期', '科目', '專注分鐘', '任務名稱', '任務狀態', '番茄鐘進度', '截止日期']
+      ];
+      logs.forEach(log => rows.push(['專注紀錄', log.date || '', log.subject || '', log.minutes || 0, '', '', '', '']));
+      tasks.forEach(task => rows.push([
+        '讀書任務', '', task.subject || '', '', task.title || '', task.completed ? '已完成' : '進行中',
+        `${task.completedPomodoros || 0}/${task.targetPomodoros || 0}`, task.dueDate || ''
+      ]));
+      const csv = '\uFEFF' + rows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `StudyFlow_學習紀錄_${getLocalDateKey()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
     window.renderTasks = () => {
@@ -974,6 +1184,8 @@
       document.getElementById('stat-pomodoros').textContent = totalPomos;
       document.getElementById('stat-rate').textContent = rate + '%';
       document.getElementById('stat-top-subject').textContent = topSub;
+      renderGoalAndStreak();
+      renderDueReminders();
 
       // 繪製科目圓餅圖
       const subLabels = Object.keys(subjectMap).length ? Object.keys(subjectMap) : ['尚無數據'];
@@ -995,7 +1207,7 @@
       const last7Days = [...Array(7)].map((_, i) => {
         const d = new Date();
         d.setDate(d.getDate() - (6 - i));
-        return d.toISOString().split('T')[0];
+        return getLocalDateKey(d);
       });
       const dailyValues = last7Days.map(dateStr =>
         logs.filter(l => l.date === dateStr).reduce((s, l) => s + l.minutes, 0)
@@ -1030,7 +1242,7 @@
         logs = parsed.logs || [];
         feedItems = parsed.feedItems || [];
       } else {
-        const today = new Date().toISOString().split('T')[0];
+        const today = getLocalDateKey();
         tasks = [
           { id: 't1', title: '完成資料庫系統專題 ER-Model 設計', subject: '資料庫系統', priority: 'high', targetPomodoros: 4, completedPomodoros: 2, completed: false, dueDate: today, notes: '確認正規化至 3NF' },
           { id: 't2', title: '複習 Firebase Authentication 驗證流程', subject: '程式設計', priority: 'medium', targetPomodoros: 3, completedPomodoros: 3, completed: true, dueDate: today, notes: '支援 Email 註冊與匿名體驗' },
@@ -1057,8 +1269,12 @@
       updateStatsAndCharts();
     }
 
-    // 頁面若跨過午夜仍保持開啟，最多一分鐘內更新為新的一組單字
-    setInterval(renderDailyVocabulary, 60 * 1000);
+    // 頁面若跨過午夜仍保持開啟，最多一分鐘內更新每日資料
+    setInterval(() => {
+      renderDailyVocabulary();
+      renderGoalAndStreak();
+      renderDueReminders();
+    }, 60 * 1000);
 
     // 初始化圖示
     lucide.createIcons();
