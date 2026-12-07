@@ -1053,11 +1053,26 @@
           seenWords.clear();
           candidates = pool;
         }
-        const selected = sampleWithoutReplacement(candidates, 5);
-        const items = await Promise.all(selected.map(loadVocabularyEntry));
+        const items = [];
+        const attempted = new Set();
+        while (items.length < 5 && attempted.size < 80) {
+          const remaining = candidates.filter(item => !attempted.has(item.word));
+          if (!remaining.length) break;
+          const batch = sampleWithoutReplacement(remaining, Math.min(8, remaining.length));
+          batch.forEach(item => attempted.add(item.word));
+          const results = await Promise.all(batch.map(async entry => {
+            try { return { entry, value: await loadVocabularyEntry(entry) }; }
+            catch (error) { return { entry, error }; }
+          }));
+          results.forEach(result => {
+            if (result.value && items.length < 5) items.push(result.value);
+            else seenWords.add(result.entry.word);
+          });
+        }
+        if (items.length < 5) throw new Error('目前可載入的詞條不足，請稍後再刷新');
         if (requestId !== vocabularyRefreshRequest) return;
         todaysVocabulary = items;
-        selected.forEach(item => seenWords.add(item.word));
+        items.forEach(item => seenWords.add(item.word));
         try {
           localStorage.setItem(`studyflow_vocab_seen_${dateKey}`, JSON.stringify([...seenWords]));
           localStorage.setItem(storageKey, JSON.stringify(todaysVocabulary));
