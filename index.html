@@ -184,21 +184,25 @@
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div>
           <h2 class="font-bold text-lg text-slate-900 flex items-center gap-2"><i data-lucide="languages" class="w-5 h-5 text-emerald-700"></i>每日英文單字</h2>
-          <p class="text-xs text-slate-500 mt-1">每天更新 5 個單字，附詞性、中文解釋與例句</p>
+          <p class="text-xs text-slate-500 mt-1">每天 5 個單字 · COCA 前 7000 字級範圍 · 可持續刷新</p>
         </div>
-        <span id="vocab-date" class="text-xs text-slate-500"></span>
+        <div class="flex items-center gap-2">
+          <span id="vocab-date" class="text-xs text-slate-500"></span>
+          <button id="vocab-refresh-btn" onclick="refreshDailyVocabulary()" class="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium text-emerald-800 hover:bg-emerald-50 transition" title="從 7000 字詞庫重新抽出今天的 5 個單字">↻ 刷新單字</button>
+        </div>
       </div>
       <div id="daily-vocabulary" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3"></div>
+      <p class="text-[11px] text-slate-400 mt-3">範圍依 COCA 詞頻前 7 個千級分組；單字解釋與例句由 <a class="underline hover:text-slate-600" href="https://github.com/changhongzi/BNC_COCA_EN2CN" target="_blank" rel="noopener noreferrer">BNC_COCA_EN2CN 詞庫</a>載入。</p>
       <div class="mt-5 pt-5 border-t border-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h3 class="font-bold text-sm text-slate-900">今日單字小測驗</h3>
-            <p class="text-xs text-slate-500 mt-1">用中文解釋選出正確答案，完成 5 題看看記住幾個。</p>
+            <p class="text-xs text-slate-500 mt-1">根據中文釋義和英文例句選出單字，完成 5 題挑戰。</p>
           </div>
           <button id="vocab-quiz-start" onclick="startDailyQuiz()" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition">開始測驗</button>
         </div>
         <div id="vocab-quiz-content" class="hidden rounded-xl bg-slate-50 border border-slate-200 p-4">
-          <p id="vocab-quiz-question" class="font-bold text-sm text-slate-900 mb-3"></p>
+          <p id="vocab-quiz-question" class="font-bold text-sm text-slate-900 mb-3 whitespace-pre-line"></p>
           <div id="vocab-quiz-options" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
           <p id="vocab-quiz-feedback" class="text-sm font-medium mt-3" aria-live="polite"></p>
           <button id="vocab-quiz-next" onclick="nextDailyQuizQuestion()" class="hidden mt-3 px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-white">下一題</button>
@@ -463,6 +467,10 @@
     let dailyGoalMinutes = 120;
     let todaysVocabulary = [];
     let dailyQuiz = null;
+    let vocabularyPool = null;
+    let vocabularyPoolPromise = null;
+    let vocabularyRefreshRequest = 0;
+    let displayedVocabularyDate = '';
 
     // 初始化 Firebase 或啟用本機備援模式
     if (isFirebaseConfigured) {
@@ -915,33 +923,180 @@
       return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
     }
 
-    function renderDailyVocabulary() {
-      const now = new Date();
-      const dateKey = getLocalDateKey(now);
-      let hash = 2166136261;
-      for (const char of dateKey) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
-      todaysVocabulary = [...vocabularyBank].sort((a, b) => {
-        const score = (word) => {
-          let value = hash;
-          for (const char of word.word) value = Math.imul(value ^ char.charCodeAt(0), 16777619) >>> 0;
-          return value;
-        };
-        return score(a) - score(b);
-      }).slice(0, 5);
-      document.getElementById('vocab-date').textContent = `今日單字 · ${now.toLocaleDateString('zh-TW')}`;
+    const VOCAB_POOL_CACHE_KEY = 'studyflow_vocab_pool_coca_7k_v1';
+    const VOCAB_POOL_CSV_URL = 'https://cdn.jsdelivr.net/gh/changhongzi/BNC_COCA_EN2CN@main/BNC_COCA_lists.csv';
+    const VOCAB_ENTRY_URL = 'https://cdn.jsdelivr.net/gh/changhongzi/BNC_COCA_EN2CN@main/data/';
+
+    function parseVocabularyList(csv) {
+      const entries = [];
+      const seen = new Set();
+      const rows = String(csv || '').split(/\r?\n/);
+      for (const row of rows.slice(1)) {
+        const firstComma = row.indexOf(',');
+        const secondComma = row.indexOf(',', firstComma + 1);
+        if (firstComma < 0 || secondComma < 0) continue;
+        const band = row.slice(0, firstComma).replace(/^\uFEFF/, '').trim().toLowerCase();
+        const bandNumber = Number.parseInt(band, 10);
+        const word = row.slice(firstComma + 1, secondComma).trim().replace(/^"|"$/g, '').toLowerCase();
+        if (!Number.isInteger(bandNumber) || bandNumber < 1 || bandNumber > 7) continue;
+        if (!/^[a-z]+(?:[-'][a-z]+)*$/.test(word) || seen.has(word)) continue;
+        seen.add(word);
+        entries.push({ word, band: bandNumber });
+      }
+      if (entries.length < 7000) throw new Error(`7000 字詞資料不足（目前 ${entries.length}）`);
+      return entries.slice(0, 7000);
+    }
+
+    async function loadVocabularyPool() {
+      if (vocabularyPool?.length === 7000) return vocabularyPool;
+      if (vocabularyPoolPromise) return vocabularyPoolPromise;
+      vocabularyPoolPromise = (async () => {
+        try {
+          const cached = JSON.parse(localStorage.getItem(VOCAB_POOL_CACHE_KEY) || 'null');
+          if (Array.isArray(cached) && cached.length === 7000) vocabularyPool = cached;
+        } catch (e) {}
+        if (vocabularyPool?.length === 7000) return vocabularyPool;
+        const response = await fetch(VOCAB_POOL_CSV_URL, { cache: 'force-cache' });
+        if (!response.ok) throw new Error(`詞庫載入失敗（HTTP ${response.status}）`);
+        vocabularyPool = parseVocabularyList(await response.text());
+        try { localStorage.setItem(VOCAB_POOL_CACHE_KEY, JSON.stringify(vocabularyPool)); } catch (e) {}
+        return vocabularyPool;
+      })().catch(error => {
+        vocabularyPoolPromise = null;
+        throw error;
+      });
+      return vocabularyPoolPromise;
+    }
+
+    function normalizeVocabularyEntry(data, fallbackWord) {
+      const translations = Array.isArray(data?.translations) ? data.translations : [];
+      const meaning = String(translations.find(item => /[\u3400-\u9fff]/.test(item)) || '').trim();
+      const sentence = Array.isArray(data?.sentences) ? data.sentences.find(item => item?.sentence) : null;
+      const chinese = sentence?.translation || '';
+      const posMatch = meaning.match(/^(?:[a-z]+\.)\s*/i);
+      return {
+        word: data?.headword || data?.word || fallbackWord.word,
+        band: fallbackWord.band,
+        phonetic: data?.usPhone || data?.ukPhone ? `/${data.usPhone || data.ukPhone}/` : '音標未提供',
+        pos: posMatch ? posMatch[0].trim() : `COCA ${fallbackWord.band}k`,
+        meaning: meaning || '此詞條尚未提供中文釋義',
+        example: sentence?.sentence || `${data?.headword || fallbackWord.word} appeared in the reading passage.`,
+        translation: chinese
+      };
+    }
+
+    async function loadVocabularyEntry(entry) {
+      const cacheKey = `studyflow_vocab_entry_${entry.word}`;
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        if (cached?.word) return { ...cached, band: entry.band };
+      } catch (e) {}
+      const response = await fetch(`${VOCAB_ENTRY_URL}${encodeURIComponent(entry.word)}.json`, { cache: 'force-cache' });
+      if (!response.ok) throw new Error(`${entry.word} 詞條暫時無法載入`);
+      const item = normalizeVocabularyEntry(await response.json(), entry);
+      try { localStorage.setItem(cacheKey, JSON.stringify(item)); } catch (e) {}
+      return item;
+    }
+
+    function renderVocabularyCards(now = new Date()) {
+      document.getElementById('vocab-date').textContent = `今日單字 · ${now.toLocaleDateString('zh-TW')} · ${vocabularyPool ? '7,000 字庫' : '離線示範詞庫'}`;
       document.getElementById('daily-vocabulary').innerHTML = todaysVocabulary.map((item, index) => `
         <article class="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3.5">
-          <div class="flex items-start justify-between gap-2"><span class="text-[11px] text-emerald-700 font-medium">${String(index + 1).padStart(2, '0')} · ${item.pos}</span><span class="text-[11px] text-slate-500">${item.phonetic}</span></div>
-          <h3 class="font-bold text-lg text-slate-900 mt-1">${item.word.trim()}</h3>
-          <p class="text-sm text-emerald-800 font-medium">${item.meaning}</p>
-          <p class="text-xs text-slate-700 mt-2 leading-relaxed">${item.example}</p>
-          <p class="text-xs text-slate-500 mt-1 leading-relaxed">${item.translation}</p>
+          <div class="flex items-start justify-between gap-2"><span class="text-[11px] text-emerald-700 font-medium">${String(index + 1).padStart(2, '0')} · ${escapeHtml(item.pos)}</span><span class="text-[11px] text-slate-500">${escapeHtml(item.phonetic)}</span></div>
+          <h3 class="font-bold text-lg text-slate-900 mt-1">${escapeHtml(item.word.trim())}</h3>
+          <p class="text-sm text-emerald-800 font-medium">${escapeHtml(item.meaning)}</p>
+          <p class="text-xs text-slate-700 mt-2 leading-relaxed">${escapeHtml(item.example)}</p>
+          ${item.translation ? `<p class="text-xs text-slate-500 mt-1 leading-relaxed">${escapeHtml(item.translation)}</p>` : ''}
         </article>`).join('');
     }
 
-    window.startDailyQuiz = () => {
-      renderDailyVocabulary();
-      dailyQuiz = { questions: [...todaysVocabulary], index: 0, score: 0, answered: false, options: [] };
+    function sampleWithoutReplacement(items, count) {
+      const copy = [...items];
+      for (let i = copy.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy.slice(0, count);
+    }
+
+    async function renderDailyVocabulary(forceRefresh = false) {
+      const requestId = ++vocabularyRefreshRequest;
+      const now = new Date();
+      const dateKey = getLocalDateKey(now);
+      const storageKey = `studyflow_daily_vocab_${dateKey}`;
+      const button = document.getElementById('vocab-refresh-btn');
+      if (button) {
+        button.disabled = true;
+        button.textContent = '載入中…';
+      }
+      document.getElementById('vocab-date').textContent = `今日單字 · ${now.toLocaleDateString('zh-TW')} · 正在載入 7,000 字庫…`;
+      try {
+        const pool = await loadVocabularyPool();
+        if (requestId !== vocabularyRefreshRequest) return;
+        if (!forceRefresh) {
+          try {
+            const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+            if (Array.isArray(saved) && saved.length === 5) {
+              todaysVocabulary = saved;
+              displayedVocabularyDate = dateKey;
+              renderVocabularyCards(now);
+              return;
+            }
+          } catch (e) {}
+        }
+
+        let seen = [];
+        try { seen = JSON.parse(localStorage.getItem(`studyflow_vocab_seen_${dateKey}`) || '[]'); } catch (e) {}
+        const seenWords = new Set(Array.isArray(seen) ? seen : []);
+        let candidates = pool.filter(item => !seenWords.has(item.word));
+        if (candidates.length < 5) {
+          seenWords.clear();
+          candidates = pool;
+        }
+        const selected = sampleWithoutReplacement(candidates, 5);
+        const items = await Promise.all(selected.map(loadVocabularyEntry));
+        if (requestId !== vocabularyRefreshRequest) return;
+        todaysVocabulary = items;
+        selected.forEach(item => seenWords.add(item.word));
+        try {
+          localStorage.setItem(`studyflow_vocab_seen_${dateKey}`, JSON.stringify([...seenWords]));
+          localStorage.setItem(storageKey, JSON.stringify(todaysVocabulary));
+        } catch (e) {}
+        displayedVocabularyDate = dateKey;
+        renderVocabularyCards(now);
+        if (dailyQuiz) {
+          dailyQuiz = null;
+          document.getElementById('vocab-quiz-content').classList.add('hidden');
+          document.getElementById('vocab-quiz-start').textContent = '開始測驗';
+        }
+      } catch (error) {
+        if (requestId !== vocabularyRefreshRequest) return;
+        if (!forceRefresh && todaysVocabulary.length === 0) {
+          todaysVocabulary = [...vocabularyBank].slice(0, 5).map(item => ({ ...item, band: 1 }));
+          document.getElementById('vocab-date').textContent = `今日單字 · 示範詞庫 · 7,000 字庫連線中`;
+          renderVocabularyCards(now);
+        }
+        const status = document.getElementById('vocab-date');
+        if (status) status.title = `詞庫載入錯誤：${error.message}`;
+        if (forceRefresh) alert('目前無法連上 7000 字詞庫，請稍後再按刷新。');
+      } finally {
+        if (requestId === vocabularyRefreshRequest && button) {
+          button.disabled = false;
+          button.textContent = '↻ 刷新單字';
+        }
+      }
+    }
+
+    window.refreshDailyVocabulary = () => {
+      document.getElementById('vocab-quiz-content').classList.add('hidden');
+      dailyQuiz = null;
+      return renderDailyVocabulary(true);
+    };
+
+    window.startDailyQuiz = async () => {
+      if (todaysVocabulary.length !== 5) await renderDailyVocabulary(false);
+      if (todaysVocabulary.length !== 5) return;
+      dailyQuiz = { questions: sampleWithoutReplacement(todaysVocabulary, todaysVocabulary.length), index: 0, score: 0, answered: false, options: [] };
       document.getElementById('vocab-quiz-content').classList.remove('hidden');
       document.getElementById('vocab-quiz-start').textContent = '再測一次';
       renderDailyQuizQuestion();
@@ -962,16 +1117,20 @@
       }
 
       const question = dailyQuiz.questions[dailyQuiz.index];
-      const distractors = vocabularyBank.filter(item => item.word !== question.word).sort(() => Math.random() - 0.5).slice(0, 3);
+      const pool = vocabularyPool || vocabularyBank.map((item, index) => ({ ...item, band: Math.ceil((index + 1) / 6) }));
+      const nearbyWords = pool.filter(item => item.word !== question.word && Math.abs((item.band || 1) - (question.band || 1)) <= 1);
+      const distractors = sampleWithoutReplacement(nearbyWords.length >= 3 ? nearbyWords : pool.filter(item => item.word !== question.word), 3);
       dailyQuiz.options = [...distractors, question].sort(() => Math.random() - 0.5);
       dailyQuiz.answered = false;
-      questionEl.textContent = `第 ${dailyQuiz.index + 1} / ${dailyQuiz.questions.length} 題：${question.word} ${question.phonetic}`;
+      const escapedWord = question.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const maskedExample = question.example.replace(new RegExp(`\\b${escapedWord}\\b`, 'i'), '_____');
+      questionEl.textContent = `第 ${dailyQuiz.index + 1} / ${dailyQuiz.questions.length} 題：依提示選出正確英文單字\n釋義：${question.meaning}\n例句：${maskedExample}`;
       feedbackEl.textContent = '';
       feedbackEl.className = 'text-sm font-medium mt-3';
       nextButton.classList.add('hidden');
       nextButton.textContent = dailyQuiz.index === dailyQuiz.questions.length - 1 ? '查看結果' : '下一題';
       optionsEl.innerHTML = dailyQuiz.options.map((item, index) => `
-        <button onclick="answerDailyQuiz(${index})" class="quiz-choice text-left px-3 py-2.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:border-emerald-500 hover:bg-emerald-50 transition">${escapeHtml(item.meaning)}</button>
+        <button onclick="answerDailyQuiz(${index})" class="quiz-choice text-left px-3 py-2.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:border-emerald-500 hover:bg-emerald-50 transition">${escapeHtml(item.word)}</button>
       `).join('');
     }
 
@@ -988,7 +1147,7 @@
         else if (index === choiceIndex) button.classList.add('border-rose-500', 'bg-rose-50', 'text-rose-700');
       });
       const feedback = document.getElementById('vocab-quiz-feedback');
-      feedback.textContent = isCorrect ? '答對了！' : `再記一下：${question.word} = ${question.meaning}`;
+      feedback.textContent = isCorrect ? '答對了！' : `正確答案：${question.word} — ${question.meaning}`;
       feedback.className = `text-sm font-medium mt-3 ${isCorrect ? 'text-emerald-700' : 'text-rose-700'}`;
       document.getElementById('vocab-quiz-next').classList.remove('hidden');
     };
@@ -1269,9 +1428,9 @@
       updateStatsAndCharts();
     }
 
-    // 頁面若跨過午夜仍保持開啟，最多一分鐘內更新每日資料
+    // 頁面若跨過午夜仍保持開啟，最多一分鐘內換成新一天的單字
     setInterval(() => {
-      renderDailyVocabulary();
+      if (getLocalDateKey() !== displayedVocabularyDate) renderDailyVocabulary(false);
       renderGoalAndStreak();
       renderDueReminders();
     }, 60 * 1000);
