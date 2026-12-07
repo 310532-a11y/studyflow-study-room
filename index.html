@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>專注書房 | 讀書時間管理與番茄鐘系統</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js 圖表庫 -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans TC', sans-serif;
+      background-color: #F8F7F4;
+      color: #1E293B;
+    }
+    .font-serif-title {
+      font-family: 'Playfair Display', 'Noto Sans TC', serif;
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      border: 1px solid #E2E8F0;
+      box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="book-open-check" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="font-serif-title text-lg font-bold text-slate-900 tracking-tight">專注書房 StudyFlow</h1>
+          <p class="text-xs text-slate-500">雲端讀書時間與番茄鐘管理系統</p>
+        </div>
+      </div>
+
+      <!-- 使用者資訊與角色切換 (已登入顯示) -->
+      <div id="user-nav" class="hidden items-center gap-3 sm:gap-4">
+        <!-- 視角切換按鈕：學生 / 導師管理員 -->
+        <div class="hidden md:flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+          <button id="role-student-btn" onclick="switchRole('student')" class="px-3 py-1.5 rounded-md font-medium bg-white text-emerald-800 shadow-sm transition">
+            學生視角
+          </button>
+          <button id="role-admin-btn" onclick="switchRole('admin')" class="px-3 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition">
+            導師監控視角
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2 text-sm">
+          <span id="user-badge" class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium text-xs border border-emerald-200">
+            載入中...
+          </span>
+        </div>
+
+        <button onclick="handleLogout()" class="text-xs sm:text-sm px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 transition flex items-center gap-1.5">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+          <span>登出</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 導師監控模式提示橫幅 -->
+  <div id="admin-banner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-amber-900 text-sm">
+    <div class="max-w-7xl mx-auto flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <i data-lucide="shield-check" class="w-4 h-4 text-amber-600"></i>
+        <span><strong>導師視角示意：</strong>目前尚未設定導師權限或跨帳號資料查詢，因此這裡不會顯示其他同學的個人資料。</span>
+      </div>
+      <button onclick="switchRole('student')" class="text-xs underline font-medium hover:text-amber-700">返回學生視角</button>
+    </div>
+  </div>
+
+  <!-- 登入 / 註冊畫面 (未登入顯示) -->
+  <main id="auth-view" class="flex-1 flex items-center justify-center p-4">
+    <div class="glass-card rounded-2xl max-w-md w-full p-8">
+      <div class="text-center mb-6">
+        <div class="w-14 h-14 rounded-2xl bg-emerald-700 text-white flex items-center justify-center mx-auto mb-3 shadow-md">
+          <i data-lucide="graduation-cap" class="w-7 h-7"></i>
+        </div>
+        <h2 class="font-serif-title text-2xl font-bold text-slate-900">歡迎來到專注書房</h2>
+        <p class="text-sm text-slate-500 mt-1">登入以同步您的讀書計畫、番茄鐘紀錄與數據報表</p>
+      </div>
+
+      <!-- Firebase 設定提醒 (若未填入 Config 時提示) -->
+      <div id="config-warning" class="hidden mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+        <strong>尚未設定 Firebase 金鑰：</strong>請在程式碼第 315 行貼上您的 <code>firebaseConfig</code>，目前將自動以「本機示範模式」運行，功能皆可正常操作與展示。
+      </div>
+
+      <!-- 登入 / 註冊分頁 -->
+      <div class="grid grid-cols-2 bg-slate-100 p-1 rounded-xl mb-5 text-sm font-medium">
+        <button id="tab-login" onclick="toggleAuthMode('login')" class="py-2 rounded-lg bg-white text-slate-900 shadow-sm transition">會員登入</button>
+        <button id="tab-register" onclick="toggleAuthMode('register')" class="py-2 rounded-lg text-slate-600 hover:text-slate-900 transition">註冊帳號</button>
+      </div>
+
+      <form id="auth-form" onsubmit="handleAuthSubmit(event)" class="space-y-4">
+        <div id="name-field" class="hidden">
+          <label class="block text-xs font-medium text-slate-700 mb-1">學生姓名 / 暱稱</label>
+          <input type="text" id="auth-name" placeholder="例如：資工二甲 王小明" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">電子信箱 Email</label>
+          <input type="email" id="auth-email" required placeholder="student@example.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">密碼 (至少 6 碼)</label>
+          <input type="password" id="auth-password" required minlength="6" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+        </div>
+        <button type="submit" id="auth-submit-btn" class="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-medium text-sm shadow-sm transition">
+          登入系統
+        </button>
+      </form>
+
+      <div class="relative my-5">
+        <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-200"></div></div>
+        <div class="relative flex justify-center text-xs"><span class="bg-white px-2 text-slate-400">專題發表快速通道</span></div>
+      </div>
+
+      <button onclick="handleDemoGuestLogin()" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-medium text-sm shadow-sm transition flex items-center justify-center gap-2">
+        <i data-lucide="sparkles" class="w-4 h-4"></i>
+        <span>一鍵訪客體驗登入 (自動載入示範資料)</span>
+      </button>
+    </div>
+  </main>
+
+  <!-- 主應用程式儀表板 (登入後顯示) -->
+  <main id="app-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- 頂部數據 KPI 卡片列 -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="glass-card rounded-2xl p-4 flex items-center gap-4">
+        <div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+          <i data-lucide="clock" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500">累計專注時間</p>
+          <p class="text-xl font-bold text-slate-900"><span id="stat-minutes">0</span> <span class="text-xs font-normal text-slate-500">分鐘</span></p>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-2xl p-4 flex items-center gap-4">
+        <div class="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+          <i data-lucide="flame" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500">完成番茄鐘數</p>
+          <p class="text-xl font-bold text-slate-900"><span id="stat-pomodoros">0</span> <span class="text-xs font-normal text-slate-500">顆</span></p>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-2xl p-4 flex items-center gap-4">
+        <div class="w-12 h-12 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+          <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500">任務完成率</p>
+          <p class="text-xl font-bold text-slate-900"><span id="stat-rate">0%</span></p>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-2xl p-4 flex items-center gap-4">
+        <div class="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+          <i data-lucide="trophy" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500">主力專攻科目</p>
+          <p id="stat-top-subject" class="text-lg font-bold text-slate-900 truncate">尚無紀錄</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 每日英文單字 -->
+    <section class="glass-card rounded-2xl p-5 sm:p-6">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="font-bold text-lg text-slate-900 flex items-center gap-2"><i data-lucide="languages" class="w-5 h-5 text-emerald-700"></i>每日英文單字</h2>
+          <p class="text-xs text-slate-500 mt-1">每天更新 5 個單字，附詞性、中文解釋與例句</p>
+        </div>
+        <span id="vocab-date" class="text-xs text-slate-500"></span>
+      </div>
+      <div id="daily-vocabulary" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3"></div>
+    </section>
+
+    <!-- 主要雙欄工作區：左側番茄鐘 + 右側讀書任務管理 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- 左側：智慧番茄鐘與白噪音控制 (5欄) -->
+      <div class="lg:col-span-5 space-y-6">
+        <div class="glass-card rounded-2xl p-6 text-center">
+          <div class="flex justify-center gap-2 mb-5">
+            <button onclick="setTimerMode('focus', 25)" id="mode-focus" class="px-3.5 py-1.5 rounded-full text-xs font-medium bg-emerald-700 text-white transition">專注 25分</button>
+            <button onclick="setTimerMode('short', 5)" id="mode-short" class="px-3.5 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition">短休 5分</button>
+            <button onclick="setTimerMode('long', 15)" id="mode-long" class="px-3.5 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition">長休 15分</button>
+          </div>
+
+          <!-- 當前鎖定任務顯示 -->
+          <div class="mb-4 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-center gap-2">
+            <i data-lucide="target" class="w-4 h-4 text-emerald-600"></i>
+            <span>目前專注目標：<strong id="active-task-label" class="text-slate-900">自由專注（未綁定任務）</strong></span>
+          </div>
+
+          <!-- 倒數計時器大字 -->
+          <div id="timer-display" class="text-6xl sm:text-7xl font-bold tracking-tight text-slate-900 my-6 font-mono">
+            25:00
+          </div>
+
+          <!-- 控制按鈕 -->
+          <div class="flex items-center justify-center gap-3">
+            <button id="timer-toggle-btn" onclick="toggleTimer()" class="px-6 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-medium text-sm shadow-sm transition flex items-center gap-2">
+              <i data-lucide="play" class="w-4 h-4"></i>
+              <span>開始專注</span>
+            </button>
+            <button onclick="resetTimer()" class="p-3 rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-100 transition" title="重設時間">
+              <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+            </button>
+            <!-- Demo 展示專用：一鍵模擬完成一顆番茄 -->
+            <button onclick="completePomodoroSession()" class="px-3 py-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-medium transition" title="Demo展示：立即完成1顆番茄">
+              ⚡完成+1
+            </button>
+          </div>
+
+          <!-- 專注環境白噪音生成器 (Web Audio API) -->
+          <div class="mt-6 pt-5 border-t border-slate-200">
+            <p class="text-xs font-medium text-slate-500 mb-3 flex items-center justify-center gap-1.5">
+              <i data-lucide="headphones" class="w-3.5 h-3.5"></i>
+              <span>沉浸式書房環境音效 (即時合成)</span>
+            </p>
+            <div class="grid grid-cols-3 gap-2 text-xs">
+              <button onclick="toggleNoise('off')" id="noise-off" class="py-2 rounded-lg border border-emerald-600 bg-emerald-50 text-emerald-800 font-medium">靜音</button>
+              <button onclick="toggleNoise('rain')" id="noise-rain" class="py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">🌧️ 細雨聲</button>
+              <button onclick="toggleNoise('ocean')" id="noise-ocean" class="py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">🌊 海浪聲</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 雲端共學動態牆 -->
+        <div class="glass-card rounded-2xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-bold text-sm text-slate-900 flex items-center gap-2">
+              <i data-lucide="users" class="w-4 h-4 text-emerald-700"></i>
+              <span>雲端共學即時動態牆</span>
+            </h3>
+            <span class="text-xs text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">即時同步</span>
+          </div>
+          <div id="community-feed" class="space-y-2.5 max-h-52 overflow-y-auto pr-1 text-xs">
+            <p class="text-slate-400 text-center py-4">尚無共學動態，完成一顆番茄鐘即可上榜！</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右側：讀書任務 CRUD 與篩選管理 (7欄) -->
+      <div class="lg:col-span-7 space-y-6">
+        <div class="glass-card rounded-2xl p-6">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h2 class="font-bold text-lg text-slate-900">讀書任務與進度清單</h2>
+              <p class="text-xs text-slate-500">新增複習計畫、追蹤番茄鐘進度並同步至雲端資料庫</p>
+            </div>
+            <button onclick="openTaskModal()" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium shadow-sm transition flex items-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>新增讀書任務</span>
+            </button>
+          </div>
+
+          <!-- 搜尋與篩選列 -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
+            <input type="text" id="filter-search" oninput="renderTasks()" placeholder="搜尋任務關鍵字..." class="px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+            <select id="filter-subject" onchange="renderTasks()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600">
+              <option value="all">所有科目</option>
+              <option value="程式設計">程式設計</option>
+              <option value="資料庫系統">資料庫系統</option>
+              <option value="英文檢定">英文檢定</option>
+              <option value="微積分/數學">微積分/數學</option>
+              <option value="通識/其他">通識/其他</option>
+            </select>
+            <select id="filter-status" onchange="renderTasks()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600">
+              <option value="all">全部狀態</option>
+              <option value="pending">進行中</option>
+              <option value="completed">已完成</option>
+            </select>
+          </div>
+
+          <!-- 任務列表容器 -->
+          <div id="task-list" class="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+            <!-- 由 JS 動態渲染 -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部數據視覺化圖表區 -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="glass-card rounded-2xl p-6">
+        <h3 class="font-bold text-sm text-slate-900 mb-4 flex items-center gap-2">
+          <i data-lucide="pie-chart" class="w-4 h-4 text-emerald-700"></i>
+          <span>各科目專注時間分佈 (分鐘)</span>
+        </h3>
+        <div class="h-60 flex items-center justify-center">
+          <canvas id="subjectChart"></canvas>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-2xl p-6">
+        <h3 class="font-bold text-sm text-slate-900 mb-4 flex items-center gap-2">
+          <i data-lucide="bar-chart-3" class="w-4 h-4 text-emerald-700"></i>
+          <span>近 7 日每日專注趨勢 (分鐘)</span>
+        </h3>
+        <div class="h-60">
+          <canvas id="dailyChart"></canvas>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 新增 / 編輯任務 Modal 視窗 -->
+  <div id="task-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="modal-title" class="font-bold text-lg text-slate-900">新增讀書任務</h3>
+        <button onclick="closeTaskModal()" class="text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form onsubmit="handleSaveTask(event)" class="space-y-4">
+        <input type="hidden" id="edit-task-id" />
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">任務名稱 *</label>
+          <input type="text" id="task-title" required placeholder="例如：完成 Firebase 專題資料庫串接" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">科目分類</label>
+            <select id="task-subject" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+              <option value="程式設計">程式設計</option>
+              <option value="資料庫系統">資料庫系統</option>
+              <option value="英文檢定">英文檢定</option>
+              <option value="微積分/數學">微積分/數學</option>
+              <option value="通識/其他">通識/其他</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">優先順序</label>
+            <select id="task-priority" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+              <option value="high">🔴 高優先</option>
+              <option value="medium" selected>🟡 中優先</option>
+              <option value="low">🟢 一般</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">預計番茄鐘數 (1顆=25分)</label>
+            <input type="number" id="task-target" min="1" max="20" value="2" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">預計完成日期</label>
+            <input type="date" id="task-due" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">複習重點筆記</label>
+          <textarea id="task-notes" rows="2" placeholder="記錄章節頁數或待解決問題..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeTaskModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm text-slate-600 hover:bg-slate-50">取消</button>
+          <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium">儲存任務</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Firebase SDK (模組化引入) & 完整應用程式邏輯 -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInAnonymously, signOut, onAuthStateChanged, updateProfile } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // =========================================================================
+    // 【重要設定區】請從 Firebase Console -> 專案設定 -> 您的應用程式 複製並替換下方物件
+    // =========================================================================
+    const firebaseConfig = {
+        apiKey: "AIzaSyCsvT3OCZqUBvZuWAysHqvm-GHHqQmd2pc",
+  authDomain: "reading-time-management-92abc.firebaseapp.com",
+  projectId: "reading-time-management-92abc",
+  storageBucket: "reading-time-management-92abc.firebasestorage.app",
+  messagingSenderId: "646246136625",
+  appId: "1:646246136625:web:fd44e4d0d00d9531f04e10",
+  measurementId: "G-FXBE1Y9HYP"
+    };
+
+    const isFirebaseConfigured = firebaseConfig.apiKey && firebaseConfig.apiKey !== "YOUR_API_KEY";
+    let app, auth, db;
+    let currentUser = null;
+    let tasks = [];
+    let logs = [];
+    let feedItems = [];
+    let activeTaskId = null;
+    let currentRole = 'student';
+    let authMode = 'login';
+
+    // 初始化 Firebase 或啟用本機備援模式
+    if (isFirebaseConfigured) {
+      app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+    } else {
+      document.getElementById('config-warning').classList.remove('hidden');
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. 身份驗證模組 (Firebase Auth + 本機示範備援)
+    // -------------------------------------------------------------------------
+    window.toggleAuthMode = (mode) => {
+      authMode = mode;
+      const isReg = mode === 'register';
+      document.getElementById('name-field').classList.toggle('hidden', !isReg);
+      document.getElementById('auth-submit-btn').textContent = isReg ? '建立帳號並登入' : '登入系統';
+      document.getElementById('tab-login').className = !isReg ? 'py-2 rounded-lg bg-white text-slate-900 shadow-sm transition' : 'py-2 rounded-lg text-slate-600 hover:text-slate-900 transition';
+      document.getElementById('tab-register').className = isReg ? 'py-2 rounded-lg bg-white text-slate-900 shadow-sm transition' : 'py-2 rounded-lg text-slate-600 hover:text-slate-900 transition';
+    };
+
+    window.handleAuthSubmit = async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim();
+      const password = document.getElementById('auth-password').value;
+      const name = document.getElementById('auth-name').value.trim() || email.split('@')[0];
+
+      if (!isFirebaseConfigured) {
+        enterLocalDemoMode({ uid: 'local-' + email, email, displayName: name });
+        return;
+      }
+
+      try {
+        if (authMode === 'register') {
+          const cred = await createUserWithEmailAndPassword(auth, email, password);
+          await updateProfile(cred.user, { displayName: name });
+        } else {
+          await signInWithEmailAndPassword(auth, email, password);
+        }
+      } catch (err) {
+        if (err.code === 'auth/configuration-not-found') {
+          alert('Firebase Authentication 尚未啟用或尚未完成設定。請到 Firebase Console > Authentication 完成設定，並啟用「電子郵件/密碼」登入方式後再試。');
+        } else {
+          alert('驗證失敗：' + err.message);
+        }
+      }
+    };
+
+    window.handleDemoGuestLogin = async () => {
+      if (!isFirebaseConfigured) {
+        enterLocalDemoMode({ uid: 'demo-guest-001', email: 'demo@studyflow.edu', displayName: '示範同學 (訪客)' }, true);
+        return;
+      }
+      try {
+        const cred = await signInAnonymously(auth);
+        await updateProfile(cred.user, { displayName: '訪客體驗同學' });
+        await seedInitialDataIfEmpty(cred.user.uid, '訪客體驗同學');
+      } catch (err) {
+        if (err.code === 'auth/configuration-not-found' || err.code === 'auth/operation-not-allowed') {
+          enterLocalDemoMode({ uid: 'demo-guest-local', email: 'demo@studyflow.edu', displayName: '示範同學 (訪客)' }, true);
+          alert('Firebase Authentication 尚未完成設定，已切換至本機示範模式。示範資料只會存在這台裝置。\n\n若要使用雲端登入，請到 Firebase Console > Authentication 完成設定，並啟用「匿名」登入方式。');
+        } else {
+          alert('匿名登入失敗：' + err.message);
+        }
+      }
+    };
+
+    window.handleLogout = async () => {
+      if (isFirebaseConfigured && auth.currentUser) {
+        await signOut(auth);
+      } else {
+        currentUser = null;
+        document.getElementById('auth-view').classList.remove('hidden');
+        document.getElementById('app-view').classList.add('hidden');
+        document.getElementById('user-nav').classList.add('hidden');
+      }
+    };
+
+    if (isFirebaseConfigured) {
+      onAuthStateChanged(auth, (user) => {
+        if (user) {
+          currentUser = user;
+          showMainApp(user);
+          subscribeRealtimeData(user.uid);
+        } else {
+          currentUser = null;
+          document.getElementById('auth-view').classList.remove('hidden');
+          document.getElementById('app-view').classList.add('hidden');
+          document.getElementById('user-nav').classList.add('hidden');
+        }
+      });
+    }
+
+    function showMainApp(user) {
+      document.getElementById('auth-view').classList.add('hidden');
+      document.getElementById('app-view').classList.remove('hidden');
+      document.getElementById('user-nav').classList.remove('hidden');
+      document.getElementById('user-nav').classList.add('flex');
+      document.getElementById('user-badge').textContent = user.displayName || user.email || '學習者';
+      renderDailyVocabulary();
+      lucide.createIcons();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Firestore 即時資料庫監聽與 CRUD 操作
+    // -------------------------------------------------------------------------
+    function subscribeRealtimeData(uid) {
+      // 監聽個人讀書任務
+      const qTasks = query(collection(db, 'study_tasks'), where('uid', '==', uid));
+      onSnapshot(qTasks, (snap) => {
+        tasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        renderTasks();
+        updateStatsAndCharts();
+      });
+
+      // 監聽個人專注紀錄
+      const qLogs = query(collection(db, 'study_logs'), where('uid', '==', uid));
+      onSnapshot(qLogs, (snap) => {
+        logs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        updateStatsAndCharts();
+      });
+
+      // 監聽共學動態牆
+      const qFeed = query(collection(db, 'study_feed'));
+      onSnapshot(qFeed, (snap) => {
+        feedItems = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+          .slice(0, 15);
+        renderCommunityFeed();
+      });
+    }
+
+    async function seedInitialDataIfEmpty(uid, userName) {
+      if (tasks.length > 0) return;
+      const today = new Date().toISOString().split('T')[0];
+      const sampleTasks = [
+        { uid, title: '完成資料庫系統專題 ER-Model 設計', subject: '資料庫系統', priority: 'high', targetPomodoros: 4, completedPomodoros: 2, completed: false, dueDate: today, notes: '確認正規化至 3NF' },
+        { uid, title: '複習 JavaScript 非同步語法與 Firebase SDK', subject: '程式設計', priority: 'medium', targetPomodoros: 3, completedPomodoros: 3, completed: true, dueDate: today, notes: '重點：onSnapshot 即時監聽' },
+        { uid, title: '多益閱讀測驗模擬題 1 回', subject: '英文檢定', priority: 'low', targetPomodoros: 2, completedPomodoros: 1, completed: false, dueDate: today, notes: '檢討 Part 5 文法錯題' }
+      ];
+      for (const t of sampleTasks) {
+        await addDoc(collection(db, 'study_tasks'), t);
+      }
+      await addDoc(collection(db, 'study_logs'), { uid, subject: '資料庫系統', minutes: 50, date: today });
+      await addDoc(collection(db, 'study_logs'), { uid, subject: '程式設計', minutes: 75, date: today });
+      await addDoc(collection(db, 'study_feed'), { userName, action: '完成了「資料庫系統」50 分鐘深度專注！', timestamp: Date.now() });
+    }
+
+    // 任務新增 / 編輯視窗控制
+    window.openTaskModal = (taskId = null) => {
+      document.getElementById('task-modal').classList.remove('hidden');
+      if (taskId) {
+        const t = tasks.find(x => x.id === taskId);
+        document.getElementById('modal-title').textContent = '編輯讀書任務';
+        document.getElementById('edit-task-id').value = t.id;
+        document.getElementById('task-title').value = t.title;
+        document.getElementById('task-subject').value = t.subject;
+        document.getElementById('task-priority').value = t.priority;
+        document.getElementById('task-target').value = t.targetPomodoros;
+        document.getElementById('task-due').value = t.dueDate || '';
+        document.getElementById('task-notes').value = t.notes || '';
+      } else {
+        document.getElementById('modal-title').textContent = '新增讀書任務';
+        document.getElementById('edit-task-id').value = '';
+        document.getElementById('task-title').value = '';
+        document.getElementById('task-target').value = 2;
+        document.getElementById('task-due').value = new Date().toISOString().split('T')[0];
+        document.getElementById('task-notes').value = '';
+      }
+    };
+
+    window.closeTaskModal = () => {
+      document.getElementById('task-modal').classList.add('hidden');
+    };
+
+    window.handleSaveTask = async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('edit-task-id').value;
+      const payload = {
+        uid: currentUser.uid,
+        title: document.getElementById('task-title').value.trim(),
+        subject: document.getElementById('task-subject').value,
+        priority: document.getElementById('task-priority').value,
+        targetPomodoros: Number(document.getElementById('task-target').value),
+        dueDate: document.getElementById('task-due').value,
+        notes: document.getElementById('task-notes').value.trim()
+      };
+
+      if (isFirebaseConfigured) {
+        if (id) {
+          await updateDoc(doc(db, 'study_tasks', id), payload);
+        } else {
+          await addDoc(collection(db, 'study_tasks'), { ...payload, completedPomodoros: 0, completed: false });
+        }
+      } else {
+        if (id) {
+          const idx = tasks.findIndex(x => x.id === id);
+          tasks[idx] = { ...tasks[idx], ...payload };
+        } else {
+          tasks.unshift({ id: 't-' + Date.now(), ...payload, completedPomodoros: 0, completed: false });
+        }
+        saveLocalState();
+      }
+      closeTaskModal();
+    };
+
+    window.toggleTaskComplete = async (id) => {
+      const t = tasks.find(x => x.id === id);
+      if (!t) return;
+      if (isFirebaseConfigured) {
+        await updateDoc(doc(db, 'study_tasks', id), { completed: !t.completed });
+      } else {
+        t.completed = !t.completed;
+        saveLocalState();
+      }
+    };
+
+    window.deleteTask = async (id) => {
+      if (!confirm('確定要刪除此讀書任務嗎？')) return;
+      if (activeTaskId === id) {
+        activeTaskId = null;
+        document.getElementById('active-task-label').textContent = '自由專注（未綁定任務）';
+      }
+      if (isFirebaseConfigured) {
+        await deleteDoc(doc(db, 'study_tasks', id));
+      } else {
+        tasks = tasks.filter(x => x.id !== id);
+        saveLocalState();
+      }
+    };
+
+    window.selectFocusTask = (id) => {
+      activeTaskId = id;
+      const t = tasks.find(x => x.id === id);
+      document.getElementById('active-task-label').textContent = t ? `【${t.subject}】${t.title}` : '自由專注';
+      renderTasks();
+    };
+
+    // -------------------------------------------------------------------------
+    // 3. 番茄鐘計時器與 Web Audio API 音效/白噪音
+    // -------------------------------------------------------------------------
+    let timerSeconds = 25 * 60;
+    let initialMinutes = 25;
+    let timerInterval = null;
+    let currentMode = 'focus';
+
+    window.setTimerMode = (mode, mins) => {
+      clearInterval(timerInterval);
+      timerInterval = null;
+      currentMode = mode;
+      initialMinutes = mins;
+      timerSeconds = mins * 60;
+      updateTimerDisplay();
+      updateToggleBtn(false);
+
+      ['focus', 'short', 'long'].forEach(m => {
+        const btn = document.getElementById('mode-' + m);
+        btn.className = m === mode
+          ? 'px-3.5 py-1.5 rounded-full text-xs font-medium bg-emerald-700 text-white transition'
+          : 'px-3.5 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+      });
+    };
+
+    window.toggleTimer = () => {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+        updateToggleBtn(false);
+      } else {
+        updateToggleBtn(true);
+        timerInterval = setInterval(() => {
+          timerSeconds--;
+          updateTimerDisplay();
+          if (timerSeconds <= 0) {
+            clearInterval(timerInterval);
+            timerInterval = null;
+            updateToggleBtn(false);
+            playCompletionChime();
+            if (currentMode === 'focus') completePomodoroSession();
+            else alert('休息結束！準備開始下一輪專注吧！');
+          }
+        }, 1000);
+      }
+    };
+
+    window.resetTimer = () => {
+      setTimerMode(currentMode, initialMinutes);
+    };
+
+    function updateTimerDisplay() {
+      const m = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+      const s = String(timerSeconds % 60).padStart(2, '0');
+      document.getElementById('timer-display').textContent = `${m}:${s}`;
+    }
+
+    function updateToggleBtn(isRunning) {
+      const btn = document.getElementById('timer-toggle-btn');
+      btn.innerHTML = isRunning
+        ? `<i data-lucide="pause" class="w-4 h-4"></i><span>暫停計時</span>`
+        : `<i data-lucide="play" class="w-4 h-4"></i><span>開始專注</span>`;
+      lucide.createIcons();
+    }
+
+    window.completePomodoroSession = async () => {
+      playCompletionChime();
+      const minsEarned = 25;
+      const today = new Date().toISOString().split('T')[0];
+      const activeTask = tasks.find(x => x.id === activeTaskId);
+      const subject = activeTask ? activeTask.subject : '自由專注';
+      const userName = currentUser?.displayName || '專注同學';
+
+      if (isFirebaseConfigured) {
+        if (activeTask) {
+          const newCount = (activeTask.completedPomodoros || 0) + 1;
+          await updateDoc(doc(db, 'study_tasks', activeTask.id), {
+            completedPomodoros: newCount,
+            completed: newCount >= activeTask.targetPomodoros ? true : activeTask.completed
+          });
+        }
+        await addDoc(collection(db, 'study_logs'), { uid: currentUser.uid, subject, minutes: minsEarned, date: today });
+        await addDoc(collection(db, 'study_feed'), {
+          userName,
+          action: `剛剛完成了【${subject}】25 分鐘番茄鐘專注！`,
+          timestamp: Date.now()
+        });
+      } else {
+        if (activeTask) {
+          activeTask.completedPomodoros = (activeTask.completedPomodoros || 0) + 1;
+          if (activeTask.completedPomodoros >= activeTask.targetPomodoros) activeTask.completed = true;
+        }
+        logs.push({ subject, minutes: minsEarned, date: today });
+        feedItems.unshift({ userName, action: `剛剛完成了【${subject}】25 分鐘番茄鐘專注！`, timestamp: Date.now() });
+        saveLocalState();
+      }
+      resetTimer();
+    };
+
+    // Web Audio API 白噪音與提示音
+    let audioCtx = null;
+    let noiseNode = null;
+
+    window.toggleNoise = (type) => {
+      if (noiseNode) {
+        noiseNode.disconnect();
+        noiseNode = null;
+      }
+      ['off', 'rain', 'ocean'].forEach(t => {
+        const el = document.getElementById('noise-' + t);
+        el.className = t === type
+          ? 'py-2 rounded-lg border border-emerald-600 bg-emerald-50 text-emerald-800 font-medium'
+          : 'py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50';
+      });
+      if (type === 'off') return;
+
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const bufferSize = 2 * audioCtx.sampleRate;
+      const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      let lastOut = 0.0;
+      for (let i = 0; i < bufferSize; i++) {
+        const white = Math.random() * 2 - 1;
+        output[i] = (lastOut + (0.02 * white)) / 1.02;
+        lastOut = output[i];
+        output[i] *= type === 'ocean' ? 0.25 : 0.12;
+      }
+      const whiteNoise = audioCtx.createBufferSource();
+      whiteNoise.buffer = noiseBuffer;
+      whiteNoise.loop = true;
+      whiteNoise.connect(audioCtx.destination);
+      whiteNoise.start(0);
+      noiseNode = whiteNoise;
+    };
+
+    function playCompletionChime() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        [523.25, 659.25, 783.99].forEach((freq, i) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.1, audioCtx.currentTime + i * 0.15);
+          gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + i * 0.15 + 0.6);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(audioCtx.currentTime + i * 0.15);
+          osc.stop(audioCtx.currentTime + i * 0.15 + 0.6);
+        });
+      } catch (e) {}
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. 畫面渲染、角色切換與 Chart.js 統計圖表
+    // -------------------------------------------------------------------------
+    const vocabularyBank = [
+      { word: 'achieve', phonetic: '/əˈtʃiːv/', pos: '動詞', meaning: '達成；完成', example: 'She worked hard to achieve her goal.', translation: '她努力實現自己的目標。' },
+      { word: 'adapt', phonetic: '/əˈdæpt/', pos: '動詞', meaning: '適應；改編', example: 'It takes time to adapt to a new routine.', translation: '適應新的作息需要時間。' },
+      { word: 'benefit', phonetic: '/ˈbenɪfɪt/', pos: '名詞／動詞', meaning: '好處；使受益', example: 'Regular review benefits every learner.', translation: '定期複習對每位學習者都有益。' },
+      { word: 'challenge', phonetic: '/ˈtʃælɪndʒ/', pos: '名詞／動詞', meaning: '挑戰；考驗', example: 'Learning a language can be a fun challenge.', translation: '學習語言可以是一項有趣的挑戰。' },
+      { word: 'confident', phonetic: '/ˈkɑːnfɪdənt/', pos: '形容詞', meaning: '有信心的', example: 'Practice makes her more confident.', translation: '練習讓她更有自信。' },
+      { word: 'contribute', phonetic: '/kənˈtrɪbjuːt/', pos: '動詞', meaning: '貢獻；促成', example: 'Good habits contribute to success.', translation: '良好的習慣有助於成功。' },
+      { word: 'curious', phonetic: '/ˈkjʊriəs/', pos: '形容詞', meaning: '好奇的', example: 'Curious students often ask useful questions.', translation: '好奇的學生常會提出有用的問題。' },
+      { word: 'develop', phonetic: '/dɪˈveləp/', pos: '動詞', meaning: '發展；培養', example: 'Reading helps develop critical thinking.', translation: '閱讀有助於培養批判性思考。' },
+      { word: 'effective', phonetic: '/ɪˈfektɪv/', pos: '形容詞', meaning: '有效的', example: 'A short break can be an effective way to recharge.', translation: '短暫休息是恢復精力的有效方法。' },
+      { word: 'encourage', phonetic: '/ɪnˈkɜːrɪdʒ/', pos: '動詞', meaning: '鼓勵；促進', example: 'The teacher encouraged us to keep trying.', translation: '老師鼓勵我們繼續嘗試。' },
+      { word: 'expand', phonetic: '/ɪkˈspænd/', pos: '動詞', meaning: '擴大；增加', example: 'Travel can expand your understanding of the world.', translation: '旅行能拓展你對世界的理解。' },
+      { word: 'focus', phonetic: '/ˈfoʊkəs/', pos: '名詞／動詞', meaning: '專注；焦點', example: 'I focus better in a quiet room.', translation: '我在安靜的房間裡更能專心。' },
+      { word: 'generous', phonetic: '/ˈdʒenərəs/', pos: '形容詞', meaning: '慷慨的；大量的', example: 'He was generous with his time and advice.', translation: '他很樂意花時間提供建議。' },
+      { word: 'improve', phonetic: '/ɪmˈpruːv/', pos: '動詞', meaning: '改善；進步', example: 'She reads every day to improve her English.', translation: '她每天閱讀來提升英文能力。' },
+      { word: 'independent', phonetic: '/ˌɪndɪˈpendənt/', pos: '形容詞', meaning: '獨立的', example: 'The project helped us become independent learners.', translation: '這個專題幫助我們成為自主學習者。' },
+      { word: 'inspire', phonetic: '/ɪnˈspaɪər/', pos: '動詞', meaning: '啟發；鼓舞', example: 'Her story inspired me to start writing.', translation: '她的故事啟發我開始寫作。' },
+      { word: 'maintain', phonetic: '/meɪnˈteɪn/', pos: '動詞', meaning: '維持；保養', example: 'It is important to maintain a healthy balance.', translation: '維持健康的平衡很重要。' },
+      { word: 'opportunity', phonetic: '/ˌɑːpərˈtuːnəti/', pos: '名詞', meaning: '機會', example: 'This course is a great opportunity to practice.', translation: '這門課是很好的練習機會。' },
+      { word: 'patient', phonetic: '/ˈpeɪʃənt/', pos: '形容詞', meaning: '有耐心的', example: 'Be patient when learning something new.', translation: '學習新事物時要有耐心。' },
+      { word: 'prepare', phonetic: '/prɪˈper/', pos: '動詞', meaning: '準備', example: 'They prepare for the exam together.', translation: '他們一起準備考試。' },
+      { word: 'reliable', phonetic: '/rɪˈlaɪəbəl/', pos: '形容詞', meaning: '可靠的', example: 'Use reliable sources for your research.', translation: '研究時請使用可靠的資料來源。' },
+      { word: 'require', phonetic: '/rɪˈkwaɪər/', pos: '動詞', meaning: '需要；要求', example: 'This task requires careful attention.', translation: '這項任務需要仔細留意。' },
+      { word: 'resource', phonetic: '/ˈriːsɔːrs/', pos: '名詞', meaning: '資源；資料', example: 'The library is a useful resource for students.', translation: '圖書館是學生很實用的資源。' },
+      { word: 'respond', phonetic: '/rɪˈspɑːnd/', pos: '動詞', meaning: '回應；反應', example: 'Please respond to the email by Friday.', translation: '請在星期五前回覆這封電子郵件。' },
+      { word: 'schedule', phonetic: '/ˈskedʒuːl/', pos: '名詞／動詞', meaning: '行程；安排', example: 'I schedule study time every evening.', translation: '我每天晚上都安排讀書時間。' },
+      { word: 'solution', phonetic: '/səˈluːʃən/', pos: '名詞', meaning: '解決方法；解答', example: 'We found a simple solution to the problem.', translation: '我們找到了解決問題的簡單方法。' },
+      { word: 'specific', phonetic: '/spəˈsɪfɪk/', pos: '形容詞', meaning: '明確的；特定的', example: 'Set a specific goal for each study session.', translation: '為每次讀書設定明確的目標。' },
+      { word: 'support', phonetic: '/səˈpɔːrt/', pos: '名詞／動詞', meaning: '支持；支援', example: 'My classmates support one another.', translation: '同學們彼此支持。' },
+      { word: 'valuable', phonetic: '/ˈvæljuəbəl/', pos: '形容詞', meaning: '有價值的；寶貴的', example: 'Feedback is valuable for improvement.', translation: '回饋對進步很有價值。' },
+      { word: 'various', phonetic: '/ˈveriəs/', pos: '形容詞', meaning: '各種各樣的', example: 'The website offers various learning tools.', translation: '這個網站提供各種學習工具。' },
+      { word: 'willing', phonetic: '/ˈwɪlɪŋ/', pos: '形容詞', meaning: '願意的；樂意的', example: 'She is willing to help her teammates.', translation: '她樂意幫助隊友。' },
+      { word: 'balance', phonetic: '/ˈbæləns/', pos: '名詞／動詞', meaning: '平衡；使均衡', example: 'Try to balance study and rest.', translation: '試著平衡讀書和休息。' },
+      { word: 'analyze', phonetic: '/ˈænəlaɪz/', pos: '動詞', meaning: '分析', example: 'We analyze the results after each test.', translation: '每次測驗後我們都會分析結果。' },
+      { word: 'communicate', phonetic: '/kəˈmjuːnɪkeɪt/', pos: '動詞', meaning: '溝通；傳達', example: 'Clear diagrams communicate ideas quickly.', translation: '清楚的圖表能快速傳達想法。' },
+      { word: 'consider', phonetic: '/kənˈsɪdər/', pos: '動詞', meaning: '考慮；認為', example: 'Consider taking a short break.', translation: '可以考慮短暫休息一下。' },
+      { word: 'efficient', phonetic: '/ɪˈfɪʃənt/', pos: '形容詞', meaning: '有效率的', example: 'Planning makes study time more efficient.', translation: '做好規劃能讓讀書時間更有效率。' },
+      { word: 'essential', phonetic: '/ɪˈsenʃəl/', pos: '形容詞', meaning: '必要的；重要的', example: 'Sleep is essential for good health.', translation: '睡眠對健康很重要。' },
+      { word: 'experience', phonetic: '/ɪkˈspɪriəns/', pos: '名詞／動詞', meaning: '經驗；經歷', example: 'You learn a lot from experience.', translation: '你能從經驗中學到很多。' },
+      { word: 'knowledge', phonetic: '/ˈnɑːlɪdʒ/', pos: '名詞', meaning: '知識', example: 'Reading is one way to gain knowledge.', translation: '閱讀是獲取知識的一種方式。' },
+      { word: 'opinion', phonetic: '/əˈpɪnjən/', pos: '名詞', meaning: '意見；看法', example: 'Everyone shared an opinion in the discussion.', translation: '討論中每個人都分享了看法。' },
+      { word: 'progress', phonetic: '/ˈprɑːɡres/', pos: '名詞／動詞', meaning: '進步；進展', example: 'You have made great progress this month.', translation: '你這個月進步很多。' },
+      { word: 'suggest', phonetic: '/səˈdʒest/', pos: '動詞', meaning: '建議；暗示', example: 'I suggest reviewing these words tomorrow.', translation: '我建議你明天複習這些單字。' }
+    ];
+
+    function renderDailyVocabulary() {
+      const now = new Date();
+      const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      let hash = 2166136261;
+      for (const char of dateKey) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+      const todaysWords = [...vocabularyBank].sort((a, b) => {
+        const score = (word) => {
+          let value = hash;
+          for (const char of word.word) value = Math.imul(value ^ char.charCodeAt(0), 16777619) >>> 0;
+          return value;
+        };
+        return score(a) - score(b);
+      }).slice(0, 5);
+      document.getElementById('vocab-date').textContent = `今日單字 · ${now.toLocaleDateString('zh-TW')}`;
+      document.getElementById('daily-vocabulary').innerHTML = todaysWords.map((item, index) => `
+        <article class="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3.5">
+          <div class="flex items-start justify-between gap-2"><span class="text-[11px] text-emerald-700 font-medium">${String(index + 1).padStart(2, '0')} · ${item.pos}</span><span class="text-[11px] text-slate-500">${item.phonetic}</span></div>
+          <h3 class="font-bold text-lg text-slate-900 mt-1">${item.word.trim()}</h3>
+          <p class="text-sm text-emerald-800 font-medium">${item.meaning}</p>
+          <p class="text-xs text-slate-700 mt-2 leading-relaxed">${item.example}</p>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">${item.translation}</p>
+        </article>`).join('');
+    }
+
+    window.switchRole = (role) => {
+      currentRole = role;
+      const isAdmin = role === 'admin';
+      document.getElementById('admin-banner').classList.toggle('hidden', !isAdmin);
+      document.getElementById('role-student-btn').className = !isAdmin ? 'px-3 py-1.5 rounded-md font-medium bg-white text-emerald-800 shadow-sm transition' : 'px-3 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition';
+      document.getElementById('role-admin-btn').className = isAdmin ? 'px-3 py-1.5 rounded-md font-medium bg-white text-amber-800 shadow-sm transition' : 'px-3 py-1.5 rounded-md font-medium text-slate-600 hover:text-slate-900 transition';
+    };
+
+    window.renderTasks = () => {
+      const keyword = document.getElementById('filter-search').value.toLowerCase();
+      const subj = document.getElementById('filter-subject').value;
+      const status = document.getElementById('filter-status').value;
+
+      const filtered = tasks.filter(t => {
+        const matchKw = t.title.toLowerCase().includes(keyword) || (t.notes || '').toLowerCase().includes(keyword);
+        const matchSub = subj === 'all' || t.subject === subj;
+        const matchSt = status === 'all' || (status === 'completed' ? t.completed : !t.completed);
+        return matchKw && matchSub && matchSt;
+      });
+
+      const listEl = document.getElementById('task-list');
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="text-center py-10 text-slate-400 text-sm">目前沒有符合條件的讀書任務，點擊右上角新增一筆吧！</div>`;
+        return;
+      }
+
+      const priorityBadge = {
+        high: '<span class="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-xs font-medium">高優先</span>',
+        medium: '<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-xs font-medium">中優先</span>',
+        low: '<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-xs font-medium">一般</span>'
+      };
+
+      listEl.innerHTML = filtered.map(t => {
+        const isSelected = t.id === activeTaskId;
+        return `
+          <div class="p-4 rounded-xl border ${isSelected ? 'border-emerald-600 bg-emerald-50/40' : 'border-slate-200 bg-white'} transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTaskComplete('${t.id}')" class="mt-1 w-4 h-4 accent-emerald-700 rounded cursor-pointer" />
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-bold text-sm ${t.completed ? 'line-through text-slate-400' : 'text-slate-900'}">${t.title}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-xs font-medium">${t.subject}</span>
+                  ${priorityBadge[t.priority] || ''}
+                </div>
+                <p class="text-xs text-slate-500 mt-1">
+                  🍅 進度：<strong>${t.completedPomodoros || 0} / ${t.targetPomodoros}</strong> 顆
+                  ${t.dueDate ? ` · 📅 目標日：${t.dueDate}` : ''}
+                </p>
+                ${t.notes ? `<p class="text-xs text-slate-400 mt-1">📝 ${t.notes}</p>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+              <button onclick="selectFocusTask('${t.id}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium ${isSelected ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'} transition">
+                ${isSelected ? '專注中' : '專注'}
+              </button>
+              <button onclick="openTaskModal('${t.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" title="編輯">
+                <i data-lucide="edit-3" class="w-4 h-4"></i>
+              </button>
+              <button onclick="deleteTask('${t.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="刪除">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    };
+
+    function renderCommunityFeed() {
+      const feedEl = document.getElementById('community-feed');
+      if (feedItems.length === 0) return;
+      feedEl.innerHTML = feedItems.map(item => {
+        const timeStr = new Date(item.timestamp || Date.now()).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+        return `
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-start justify-between gap-2">
+            <div>
+              <span class="font-bold text-emerald-800">${item.userName}</span>
+              <span class="text-slate-600">${item.action}</span>
+            </div>
+            <span class="text-[11px] text-slate-400 shrink-0">${timeStr}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    let subjectChartInstance = null;
+    let dailyChartInstance = null;
+
+    function updateStatsAndCharts() {
+      const totalMins = logs.reduce((sum, l) => sum + (l.minutes || 0), 0);
+      const totalPomos = Math.floor(totalMins / 25);
+      const completedTasks = tasks.filter(t => t.completed).length;
+      const rate = tasks.length ? Math.round((completedTasks / tasks.length) * 100) : 0;
+
+      const subjectMap = {};
+      logs.forEach(l => {
+        subjectMap[l.subject] = (subjectMap[l.subject] || 0) + l.minutes;
+      });
+      const topSub = Object.entries(subjectMap).sort((a, b) => b[1] - a[1])[0]?.[0] || '尚無紀錄';
+
+      document.getElementById('stat-minutes').textContent = totalMins;
+      document.getElementById('stat-pomodoros').textContent = totalPomos;
+      document.getElementById('stat-rate').textContent = rate + '%';
+      document.getElementById('stat-top-subject').textContent = topSub;
+
+      // 繪製科目圓餅圖
+      const subLabels = Object.keys(subjectMap).length ? Object.keys(subjectMap) : ['尚無數據'];
+      const subValues = Object.keys(subjectMap).length ? Object.values(subjectMap) : [1];
+      if (subjectChartInstance) subjectChartInstance.destroy();
+      subjectChartInstance = new Chart(document.getElementById('subjectChart'), {
+        type: 'doughnut',
+        data: {
+          labels: subLabels,
+          datasets: [{
+            data: subValues,
+            backgroundColor: ['#047857', '#D97706', '#0284C7', '#E11D48', '#64748B']
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      // 繪製近7日長條圖
+      const last7Days = [...Array(7)].map((_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() - (6 - i));
+        return d.toISOString().split('T')[0];
+      });
+      const dailyValues = last7Days.map(dateStr =>
+        logs.filter(l => l.date === dateStr).reduce((s, l) => s + l.minutes, 0)
+      );
+
+      if (dailyChartInstance) dailyChartInstance.destroy();
+      dailyChartInstance = new Chart(document.getElementById('dailyChart'), {
+        type: 'bar',
+        data: {
+          labels: last7Days.map(d => d.slice(5)),
+          datasets: [{
+            label: '專注分鐘數',
+            data: dailyValues,
+            backgroundColor: '#059669',
+            borderRadius: 6
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. 本機備援模式 (未填寫 Firebase Config 時確保仍可完整展示)
+    // -------------------------------------------------------------------------
+    function enterLocalDemoMode(user, withSample = false) {
+      currentUser = user;
+      showMainApp(user);
+      const saved = localStorage.getItem('studyflow_local_' + user.uid);
+      if (saved && !withSample) {
+        const parsed = JSON.parse(saved);
+        tasks = parsed.tasks || [];
+        logs = parsed.logs || [];
+        feedItems = parsed.feedItems || [];
+      } else {
+        const today = new Date().toISOString().split('T')[0];
+        tasks = [
+          { id: 't1', title: '完成資料庫系統專題 ER-Model 設計', subject: '資料庫系統', priority: 'high', targetPomodoros: 4, completedPomodoros: 2, completed: false, dueDate: today, notes: '確認正規化至 3NF' },
+          { id: 't2', title: '複習 Firebase Authentication 驗證流程', subject: '程式設計', priority: 'medium', targetPomodoros: 3, completedPomodoros: 3, completed: true, dueDate: today, notes: '支援 Email 註冊與匿名體驗' },
+          { id: 't3', title: '多益閱讀測驗模擬題 1 回', subject: '英文檢定', priority: 'low', targetPomodoros: 2, completedPomodoros: 1, completed: false, dueDate: today, notes: '檢討文法錯題' }
+        ];
+        logs = [
+          { subject: '資料庫系統', minutes: 50, date: today },
+          { subject: '程式設計', minutes: 75, date: today },
+          { subject: '英文檢定', minutes: 25, date: today }
+        ];
+        feedItems = [
+          { userName: user.displayName, action: '剛剛完成了【資料庫系統】50 分鐘深度專注！', timestamp: Date.now() - 120000 },
+          { userName: '資管二乙 陳同學', action: '剛剛完成了【程式設計】25 分鐘番茄鐘專注！', timestamp: Date.now() - 360000 }
+        ];
+      }
+      saveLocalState();
+    }
+
+    function saveLocalState() {
+      if (!currentUser) return;
+      localStorage.setItem('studyflow_local_' + currentUser.uid, JSON.stringify({ tasks, logs, feedItems }));
+      renderTasks();
+      renderCommunityFeed();
+      updateStatsAndCharts();
+    }
+
+    // 頁面若跨過午夜仍保持開啟，最多一分鐘內更新為新的一組單字
+    setInterval(renderDailyVocabulary, 60 * 1000);
+
+    // 初始化圖示
+    lucide.createIcons();
+  </script>
+</body>
+</html>
