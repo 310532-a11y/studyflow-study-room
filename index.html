@@ -1126,7 +1126,7 @@
     window.startDailyQuiz = async () => {
       if (todaysVocabulary.length !== 5) await renderDailyVocabulary(false);
       if (todaysVocabulary.length !== 5) return;
-      dailyQuiz = { questions: sampleWithoutReplacement(todaysVocabulary, todaysVocabulary.length), index: 0, score: 0, answered: false, options: [] };
+      dailyQuiz = { questions: sampleWithoutReplacement(todaysVocabulary, todaysVocabulary.length), index: 0, score: 0, answered: false, options: [], answers: [] };
       document.getElementById('vocab-quiz-content').classList.remove('hidden');
       document.getElementById('vocab-quiz-start').textContent = '再測一次';
       renderDailyQuizQuestion();
@@ -1138,10 +1138,24 @@
       const feedbackEl = document.getElementById('vocab-quiz-feedback');
       const nextButton = document.getElementById('vocab-quiz-next');
       if (dailyQuiz.index >= dailyQuiz.questions.length) {
-        questionEl.textContent = `測驗完成！答對 ${dailyQuiz.score} / ${dailyQuiz.questions.length} 題`;
-        optionsEl.innerHTML = '';
-        feedbackEl.textContent = dailyQuiz.score === dailyQuiz.questions.length ? '太好了，今天的單字都記住了！' : '可以再測一次，複習今天的單字。';
-        feedbackEl.className = 'text-sm font-medium mt-3 text-emerald-700';
+        const total = dailyQuiz.questions.length;
+        const percent = Math.round((dailyQuiz.score / total) * 100);
+        questionEl.textContent = `測驗完成！答對 ${dailyQuiz.score} / ${total} 題（${percent} 分）`;
+        feedbackEl.textContent = dailyQuiz.score === total ? '太好了，今天的單字都記住了！以下是每題解析與翻譯。' : '以下是每題正解、你的作答與例句翻譯，複習後可以再測一次。';
+        feedbackEl.className = `text-sm font-medium mt-3 ${dailyQuiz.score === total ? 'text-emerald-700' : 'text-slate-700'}`;
+        optionsEl.className = 'grid grid-cols-1 gap-3 mt-4';
+        optionsEl.innerHTML = dailyQuiz.questions.map((item, index) => {
+          const answer = dailyQuiz.answers[index] || {};
+          const isCorrect = answer.isCorrect;
+          return `<article class="rounded-lg border ${isCorrect ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'} p-3 text-sm">
+            <p class="font-semibold text-slate-900">第 ${index + 1} 題　${isCorrect ? '✓ 答對' : '✗ 答錯'}</p>
+            <p class="mt-1 text-slate-700">你的答案：${escapeHtml(answer.selected || '未作答')}</p>
+            <p class="text-emerald-800 font-medium">正確答案：${escapeHtml(item.word)} — ${escapeHtml(item.meaning)}</p>
+            <p class="mt-2 text-slate-700">例句：${escapeHtml(item.example || '例句未提供。')}</p>
+            <p class="text-slate-600">翻譯：${escapeHtml(item.translation || '詞庫未提供此例句的中文翻譯。')}</p>
+            <p class="text-xs text-slate-500 mt-1">解析：${escapeHtml(item.word)} 在句中填入空格，意思是「${escapeHtml(item.meaning)}」。</p>
+          </article>`;
+        }).join('');
         nextButton.classList.add('hidden');
         return;
       }
@@ -1170,6 +1184,7 @@
       const selected = dailyQuiz.options[choiceIndex];
       const isCorrect = selected?.word === question.word;
       if (isCorrect) dailyQuiz.score += 1;
+      dailyQuiz.answers[dailyQuiz.index] = { selected: selected?.word || '未作答', isCorrect };
       dailyQuiz.answered = true;
       document.querySelectorAll('#vocab-quiz-options .quiz-choice').forEach((button, index) => {
         button.disabled = true;
